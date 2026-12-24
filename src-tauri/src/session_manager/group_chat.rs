@@ -1860,9 +1860,6 @@ impl SessionManager {
         &excluded,
         now,
       )?;
-      locked
-        .account_last_assigned_ms
-        .insert(picked_key.clone(), now);
       excluded.push(picked_key.clone());
       auto_targets.push((picked_key, picked_alias, Some(channel_pid)));
     }
@@ -1895,6 +1892,13 @@ impl SessionManager {
           return Ok(vec![(member.clone(), alias.clone(), None)]);
         }
       }
+    }
+
+    // Stamp only members that actually remain selected after rotation.
+    for (picked_key, _, _) in &auto_targets {
+      locked
+        .account_last_assigned_ms
+        .insert(picked_key.clone(), now);
     }
 
     if explicit_targets.is_empty() && auto_targets.is_empty() {

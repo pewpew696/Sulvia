@@ -3773,6 +3773,58 @@ function startGroupScheduleWatcher(): void {
   groupScheduleTimer = window.setInterval(tick, 30000);
   tick();
 }
+// Mesin hidup tahap 1 (mode kering): kirim cuplikan ~20 pesan terbaru grup
+// aktif ke adapter VPS saat grup dibuka / ada pesan baru. Adapter hanya
+// mencatat benang terbuka dan log pemicu; tidak memanggil model dan tidak
+// mengubah perilaku grup. Gagal = diam, chat tidak terganggu. Tanpa
+// kredensial akun: hanya teks pesan, nama, dan peran member.
+let aliveSyncTimer: number | null = null;
+let aliveSyncLastKey = "";
+function startAliveSyncWatcher(): void {
+  if (aliveSyncTimer !== null) return;
+  const tick = () => {
+    try {
+      if (!snapshot || viewMode !== "groups" || !snapshot.activeGroupId) return;
+      const group = (snapshot.groupChats ?? []).find((g) => g.id === snapshot!.activeGroupId);
+      if (!group || group.messages.length === 0) return;
+      const last = group.messages[group.messages.length - 1];
+      const key = `${group.id}:${group.messages.length}:${last.id}`;
+      if (key === aliveSyncLastKey) return;
+      // Alamat + token adapter diambil dari member eksternal yang sudah
+      // menunjuk ke adapter Sulvia (Hermes/Pally/Instinct preset).
+      const ext = (snapshot.externalAgents ?? []).find((e) =>
+        /\/(hermes|pally|instinct)\/v1\/?$/.test(e.baseUrl || "") && e.apiKey);
+      if (!ext) return;
+      const origin = ext.baseUrl.replace(/\/(hermes|pally|instinct)\/v1\/?$/, "");
+      aliveSyncLastKey = key;
+      const members = group.members.map((m) => {
+        const meta = resolveMemberMeta(snapshot!, m);
+        const title = resolveGroupMemberTitle(group, m);
+        const roleRec = (group.memberRoles ?? []).find((r) => sameAccountKey(r.member, m));
+        return {
+          id: `${m.providerId}:${m.uuid}`,
+          name: title || meta.alias,
+          role: roleRec?.role || title || "",
+          kind: meta.isExternal ? "api" : "web",
+        };
+      });
+      const messages = group.messages.slice(-20).map((msg) => ({
+        id: msg.id,
+        sender_id: msg.sender ? `${msg.sender.providerId}:${msg.sender.uuid}` : "human",
+        sender_name: msg.sender ? resolveGroupMessageSenderName(snapshot!, msg) : "maharaja",
+        text: String(msg.content || "").slice(0, 4000),
+        ts: Math.floor((msg.createdAtMs || Date.now()) / 1000),
+      })).filter((m) => m.text.trim());
+      void fetch(`${origin}/alive/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${ext.apiKey}` },
+        body: JSON.stringify({ group: { id: group.id, name: group.name, members }, messages }),
+      }).catch(() => { /* mode kering: gagal diam-diam */ });
+    } catch { /* tidak mengganggu chat */ }
+  };
+  aliveSyncTimer = window.setInterval(tick, 15000);
+  tick();
+}
 const groupReplyToMsgId: Record<string, string | null> = {};
 const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
@@ -30051,6 +30103,7 @@ async function bootstrap(): Promise<void> {
     void refreshWelfareData(true, true);
   }, 1500);
   startGroupScheduleWatcher();
+  startAliveSyncWatcher();
   window.setInterval(() => {
     void maybeAutoCheckForUpdates();
   }, 30 * 60 * 1000);

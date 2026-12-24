@@ -1,0 +1,5 @@
+{
+  "default": "../../public/logos/app-logo.png",
+  "bg_color": "#B18CFF",
+  "android_fg": "android/mipmap-xxxhdpi/ic_launcher_foreground.png"
+}
